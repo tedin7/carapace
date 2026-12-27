@@ -1,0 +1,373 @@
+/// Android Binary XML (AXML / `ResXMLTree`) parser.
+///
+/// Decodes `RES_XML_TYPE` (`0x0003`) chunks produced by `aapt` / `aapt2` / `bundletool`,
+/// supporting both UTF-8 and UTF-16LE string pools (with supplementary surrogate pairs)
+/// and typed `Res_value` attribute extraction.
+namespace carapace
+
+priv const CHUNK_STRING_POOL: u16 = 0x0001u16
+priv const CHUNK_XML: u16 = 0x0003u16
+priv const CHUNK_XML_RESOURCE_MAP: u16 = 0x0180u16
+priv const CHUNK_XML_START_ELEMENT: u16 = 0x0102u16
+priv const CHUNK_XML_END_ELEMENT: u16 = 0x0103u16
+
+priv const FLAG_UTF8: u32 = 0x0000_0100u32
+
+priv const VAL_TYPE_STRING: u8 = 0x03u8
+priv const VAL_TYPE_INT_DEC: u8 = 0x10u8
+priv const VAL_TYPE_INT_HEX: u8 = 0x11u8
+priv const VAL_TYPE_INT_BOOL: u8 = 0x12u8
+
+priv const NO_INDEX: u32 = 0xFFFF_FFFFu32
+
+priv fn read_u16_le(data: [u8], off: u64) -> u16 fails { Error } {
+    if off + 2u64 > data.len { fail .Truncated }
+    data[off].to_u16() | (data[off + 1u64].to_u16() << 8u16)
+}
+
+priv fn read_u32_le(data: [u8], off: u64) -> u32 fails { Error } {
+    if off + 4u64 > data.len { fail .Truncated }
+    data[off].to_u32()
+        | (data[off + 1u64].to_u32() << 8u32)
+        | (data[off + 2u64].to_u32() << 16u32)
+        | (data[off + 3u64].to_u32() << 24u32)
+}
+
+priv fn push_utf8_scalar(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80u32 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800u32 {
+        out.push_byte((0xC0u32 | (cp >> 6u32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp < 0x10000u32 {
+        out.push_byte((0xE0u32 | (cp >> 12u32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp <= 0x10FFFFu32 {
+        out.push_byte((0xF0u32 | (cp >> 18u32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else {
+        // Replacement character U+FFFD
+        out.push_byte(0xEFu8)
+        out.push_byte(0xBFu8)
+        out.push_byte(0xBDu8)
+    }
+}
+
+priv fn decode_utf8_pool_string(data: [u8], pos: u64, end: u64) -> str fails { Error } {
+    let p = pos
+    if p >= end { fail .BadStringPool }
+    // Skip UTF-16 character length (1 or 2 bytes)
+    let first_chars = data[p]
+    p += 1u64
+    if (first_chars & 0x80u8) != 0u8 {
+        if p >= end { fail .BadStringPool }
+        p += 1u64
+    }
+    // Read UTF-8 byte length (1 or 2 bytes)
+    if p >= end { fail .BadStringPool }
+    let b0 = data[p].to_u64()
+    p += 1u64
+    let byte_len = if (b0 & 0x80u64) != 0u64 {
+        if p >= end { fail .BadStringPool }
+        let b1 = data[p].to_u64()
+        p += 1u64
+        ((b0 & 0x7Fu64) << 8u64) | b1
+    } else {
+        b0
+    }
+    if p + byte_len > end { fail .BadStringPool }
+    let out = std.bytes.Bytes.with_capacity(byte_len)
+    let i: u64 = 0u64
+    while i < byte_len {
+        out.push_byte(data[p + i])
+        i += 1u64
+    }
+    let s = try { out.to_str()? } catch { std.Malformed { .. } => fail .BadStringPool }
+    s
+}
+
+priv fn decode_utf16_pool_string(data: [u8], pos: u64, end: u64) -> str fails { Error } {
+    let p = pos
+    if p + 2u64 > end { fail .BadStringPool }
+    let u0 = read_u16_le(data, p)?.to_u64()
+    p += 2u64
+    let unit_len = if (u0 & 0x8000u64) != 0u64 {
+        if p + 2u64 > end { fail .BadStringPool }
+        let u1 = read_u16_le(data, p)?.to_u64()
+        p += 2u64
+        ((u0 & 0x7FFFu64) << 16u64) | u1
+    } else {
+        u0
+    }
+    if p + unit_len * 2u64 > end { fail .BadStringPool }
+    let out = std.bytes.Bytes.with_capacity(unit_len)
+    let i: u64 = 0u64
+    while i < unit_len {
+        let cu = read_u16_le(data, p + i * 2u64)?.to_u32()
+        if cu >= 0xD800u32 && cu <= 0xDBFFu32 && i + 1u64 < unit_len {
+            let low = read_u16_le(data, p + (i + 1u64) * 2u64)?.to_u32()
+            if low >= 0xDC00u32 && low <= 0xDFFFu32 {
+                let cp = 0x10000u32 + (((cu - 0xD800u32) << 10u32) | (low - 0xDC00u32))
+                push_utf8_scalar(mut out, cp)
+                i += 2u64
+                continue
+            }
+        }
+        if cu >= 0xD800u32 && cu <= 0xDFFFu32 {
+            push_utf8_scalar(mut out, 0xFFFDu32)
+        } else {
+            push_utf8_scalar(mut out, cu)
+        }
+        i += 1u64
+    }
+    let s = try { out.to_str()? } catch { std.Malformed { .. } => fail .BadStringPool }
+    s
+}
+
+priv fn decode_string_pool(data: [u8], chunk_start: u64, chunk_end: u64, opts: Options) -> Vec<str> fails { Error } {
+    if chunk_start + 28u64 > chunk_end { fail .Truncated }
+    let header_size = read_u16_le(data, chunk_start + 2u64)?.to_u64()
+    if header_size < 28u64 || chunk_start + header_size > chunk_end { fail .BadChunk }
+    let string_count = read_u32_le(data, chunk_start + 8u64)?.to_u64()
+    if string_count > opts.max_strings.to_u64() { fail .LimitExceeded }
+    let flags = read_u32_le(data, chunk_start + 16u64)?
+    let strings_start = read_u32_le(data, chunk_start + 20u64)?.to_u64()
+    let is_utf8 = (flags & FLAG_UTF8) != 0u32
+
+    let offsets_base = chunk_start + header_size
+    if offsets_base + string_count * 4u64 > chunk_end { fail .BadStringPool }
+    let pool_base = chunk_start + strings_start
+    if pool_base > chunk_end { fail .BadStringPool }
+
+    let out = Vec.with_capacity<str>(string_count)
+    let i: u64 = 0u64
+    while i < string_count {
+        let rel = read_u32_le(data, offsets_base + i * 4u64)?.to_u64()
+        let abs = pool_base + rel
+        if abs >= chunk_end { fail .BadStringPool }
+        let s = if is_utf8 {
+            decode_utf8_pool_string(data, abs, chunk_end)?
+        } else {
+            decode_utf16_pool_string(data, abs, chunk_end)?
+        }
+        out.push(move s)
+        i += 1u64
+    }
+    out
+}
+
+priv fn lookup_string(pool: [str], idx: u32) -> str {
+    if idx == NO_INDEX { return "" }
+    let i = idx.to_u64()
+    if i >= pool.len { return "" }
+    pool[i].clone()
+}
+
+priv fn parse_attr_str(pool: [str], raw_val: u32, val_type: u8, val_data: u32) -> str {
+    if raw_val != NO_INDEX {
+        return lookup_string(pool, raw_val)
+    }
+    if val_type == VAL_TYPE_STRING {
+        return lookup_string(pool, val_data)
+    }
+    ""
+}
+
+priv fn parse_attr_i64(val_type: u8, val_data: u32) -> Option<i64> {
+    if val_type == VAL_TYPE_INT_DEC || val_type == VAL_TYPE_INT_HEX {
+        return .Some(val_data.to_i32().to_i64())
+    }
+    .None
+}
+
+priv fn parse_attr_bool(val_type: u8, val_data: u32) -> Option<bool> {
+    if val_type == VAL_TYPE_INT_BOOL || val_type == VAL_TYPE_INT_DEC || val_type == VAL_TYPE_INT_HEX {
+        return .Some(val_data != 0u32)
+    }
+    .None
+}
+
+priv fn push_unique_permission(mut perms: Vec<str>, move perm: str) {
+    if perm.is_empty() { return }
+    let i: u64 = 0u64
+    while i < perms.len() {
+        if perms[i] == perm { return }
+        i += 1u64
+    }
+    perms.push(move perm)
+}
+
+priv fn is_boot_action(action: str) -> bool {
+    action == "android.intent.action.BOOT_COMPLETED"
+        || action == "android.intent.action.LOCKED_BOOT_COMPLETED"
+        || action == "android.intent.action.QUICKBOOT_POWERON"
+        || action == "com.htc.intent.action.QUICKBOOT_POWERON"
+        || action == "android.intent.action.MY_PACKAGE_REPLACED"
+}
+
+pub fn parse_axml(data: [u8], opts: Options) -> Manifest fails { Error } {
+    if data.len > opts.max_manifest_bytes.to_u64() { fail .LimitExceeded }
+    if data.len < 8u64 { fail .Truncated }
+
+    let root_type = read_u16_le(data, 0u64)?
+    let root_header = read_u16_le(data, 2u64)?.to_u64()
+    let root_size = read_u32_le(data, 4u64)?.to_u64()
+    if root_type != CHUNK_XML { fail .BadMagic }
+    if root_header < 8u64 || root_size < root_header || root_size > data.len { fail .BadChunk }
+
+    let pool: Vec<str> = []
+    let m = Manifest.empty()
+    let in_receiver: bool = false
+    let receiver_counted_boot: bool = false
+    let in_service: bool = false
+    let service_counted_fgs: bool = false
+    let version_code_low: i64 = 0i64
+    let version_code_high: i64 = 0i64
+    let has_version_code_high: bool = false
+
+    let off = root_header
+    let chunks: u64 = 0u64
+    while off + 8u64 <= root_size {
+        chunks += 1u64
+        if chunks > opts.max_chunks.to_u64() { fail .LimitExceeded }
+
+        let ctype = read_u16_le(data, off)?
+        let cheader = read_u16_le(data, off + 2u64)?.to_u64()
+        let csize = read_u32_le(data, off + 4u64)?.to_u64()
+        if csize < 8u64 || cheader < 8u64 || cheader > csize || off + csize > root_size {
+            fail .BadChunk
+        }
+        let cend = off + csize
+
+        if ctype == CHUNK_STRING_POOL {
+            if pool.is_empty() {
+                pool = decode_string_pool(data, off, cend, opts)?
+            }
+        } else if ctype == CHUNK_XML_RESOURCE_MAP {
+            // Valid chunk, skip resource ID map (attribute names come from string pool)
+            let _ = cheader
+        } else if ctype == CHUNK_XML_START_ELEMENT {
+            // Standard ResXMLTree_node header (16 bytes) + ResXMLTree_attrExt (20 bytes)
+            if off + cheader + 20u64 > cend { fail .BadChunk }
+            let ext = off + cheader
+            let name_idx = read_u32_le(data, ext + 4u64)?
+            let attr_start = read_u16_le(data, ext + 8u64)?.to_u64()
+            let attr_size = read_u16_le(data, ext + 10u64)?.to_u64()
+            let attr_count = read_u16_le(data, ext + 12u64)?.to_u64()
+            if attr_count > opts.max_attributes.to_u64() { fail .LimitExceeded }
+            if attr_count > 0u64 && attr_size < 20u64 { fail .BadChunk }
+
+            let elem = lookup_string(pool.view_of(), name_idx)
+            if elem == "activity" || elem == "activity-alias" {
+                m.activity_count += 1u32
+            } else if elem == "service" {
+                m.service_count += 1u32
+                in_service = true
+                service_counted_fgs = false
+            } else if elem == "receiver" {
+                m.receiver_count += 1u32
+                in_receiver = true
+                receiver_counted_boot = false
+            } else if elem == "provider" {
+                m.provider_count += 1u32
+            }
+
+            let attrs_base = ext + attr_start
+            let ai: u64 = 0u64
+            while ai < attr_count {
+                let aoff = attrs_base + ai * attr_size
+                if aoff + 20u64 > cend { fail .BadChunk }
+                let aname_idx = read_u32_le(data, aoff + 4u64)?
+                let raw_val = read_u32_le(data, aoff + 8u64)?
+                let val_type = data[aoff + 15u64]
+                let val_data = read_u32_le(data, aoff + 16u64)?
+                let aname = lookup_string(pool.view_of(), aname_idx)
+
+                if elem == "manifest" {
+                    if aname == "package" {
+                        m.package_name = parse_attr_str(pool.view_of(), raw_val, val_type, val_data)
+                    } else if aname == "versionCode" {
+                        if parse_attr_i64(val_type, val_data) is .Some(v) {
+                            version_code_low = v
+                        }
+                    } else if aname == "versionCodeMajor" {
+                        if parse_attr_i64(val_type, val_data) is .Some(v) {
+                            version_code_high = v
+                            has_version_code_high = true
+                        }
+                    } else if aname == "versionName" {
+                        m.version_name = parse_attr_str(pool.view_of(), raw_val, val_type, val_data)
+                    }
+                } else if elem == "uses-sdk" {
+                    if aname == "minSdkVersion" {
+                        if parse_attr_i64(val_type, val_data) is .Some(v) {
+                            if v >= 0i64 { m.min_sdk = v.to_u32() }
+                        }
+                    } else if aname == "targetSdkVersion" {
+                        if parse_attr_i64(val_type, val_data) is .Some(v) {
+                            if v >= 0i64 { m.target_sdk = v.to_u32() }
+                        }
+                    }
+                } else if elem == "uses-permission" || elem == "uses-permission-sdk-23" {
+                    if aname == "name" {
+                        let perm = parse_attr_str(pool.view_of(), raw_val, val_type, val_data)
+                        push_unique_permission(mut m.permissions, move perm)
+                    }
+                } else if elem == "application" {
+                    if aname == "debuggable" {
+                        if parse_attr_bool(val_type, val_data) is .Some(b) { m.debuggable = b }
+                    } else if aname == "largeHeap" {
+                        if parse_attr_bool(val_type, val_data) is .Some(b) { m.large_heap = b }
+                    } else if aname == "allowBackup" {
+                        if parse_attr_bool(val_type, val_data) is .Some(b) { m.allow_backup = b }
+                    } else if aname == "hasCode" {
+                        if parse_attr_bool(val_type, val_data) is .Some(b) { m.has_code = b }
+                    }
+                } else if elem == "service" {
+                    if aname == "foregroundServiceType" && !service_counted_fgs {
+                        if parse_attr_i64(val_type, val_data) is .Some(v) {
+                            if v != 0i64 {
+                                m.foreground_service_count += 1u32
+                                service_counted_fgs = true
+                            }
+                        }
+                    }
+                } else if elem == "action" {
+                    if in_receiver && !receiver_counted_boot && aname == "name" {
+                        let act = parse_attr_str(pool.view_of(), raw_val, val_type, val_data)
+                        if is_boot_action(act) {
+                            m.boot_receiver_count += 1u32
+                            receiver_counted_boot = true
+                        }
+                    }
+                }
+                ai += 1u64
+            }
+        } else if ctype == CHUNK_XML_END_ELEMENT {
+            if off + cheader + 8u64 <= cend {
+                let name_idx = read_u32_le(data, off + cheader + 4u64)?
+                let elem = lookup_string(pool.view_of(), name_idx)
+                if elem == "receiver" {
+                    in_receiver = false
+                    receiver_counted_boot = false
+                } else if elem == "service" {
+                    in_service = false
+                    service_counted_fgs = false
+                }
+            }
+        }
+
+        off = cend
+    }
+
+    m.version_code = if has_version_code_high {
+        (version_code_high << 32i64) | (version_code_low & 0xFFFF_FFFFi64)
+    } else {
+        version_code_low
+    }
+    let _ = in_service
+    m
+}

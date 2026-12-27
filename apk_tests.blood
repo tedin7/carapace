@@ -1,0 +1,293 @@
+namespace carapace
+
+priv fn build_utf8_string_pool(strings: [str]) -> Vec<u8> {
+    let body = std.bytes.Bytes.new()
+    let offsets: Vec<u32> = []
+    let i: u64 = 0u64
+    while i < strings.len {
+        offsets.push(body.len().to_u32())
+        let s = strings[i]
+        let n = s.len().to_u8()
+        body.push_byte(n)
+        body.push_byte(n)
+        body.push_str(s)
+        body.push_byte(0u8)
+        i += 1u64
+    }
+    while body.len() % 4u64 != 0u64 {
+        body.push_byte(0u8)
+    }
+
+    let header_size: u16 = 28u16
+    let offsets_size = strings.len * 4u64
+    let strings_start = header_size.to_u64() + offsets_size
+    let total_size = strings_start + body.len()
+
+    let out = std.bytes.Bytes.with_capacity(total_size)
+    out.push_u16_le(0x0001u16)
+    out.push_u16_le(header_size)
+    out.push_u32_le(total_size.to_u32())
+    out.push_u32_le(strings.len.to_u32())
+    out.push_u32_le(0u32) // styleCount
+    out.push_u32_le(0x0000_0100u32) // UTF8_FLAG
+    out.push_u32_le(strings_start.to_u32())
+    out.push_u32_le(0u32) // stylesStart
+    let j: u64 = 0u64
+    while j < offsets.len() {
+        out.push_u32_le(offsets[j])
+        j += 1u64
+    }
+    out.push_bytes(body.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn build_start_elem(name_idx: u32, attrs: Vec<(u32, u32, u8, u32)>) -> Vec<u8> {
+    let total = 36u64 + attrs.len() * 20u64
+    let out = std.bytes.Bytes.with_capacity(total)
+    out.push_u16_le(0x0102u16)
+    out.push_u16_le(16u16)
+    out.push_u32_le(total.to_u32())
+    out.push_u32_le(1u32) // lineNumber
+    out.push_u32_le(0xFFFF_FFFFu32) // comment
+    out.push_u32_le(0xFFFF_FFFFu32) // ns
+    out.push_u32_le(name_idx)
+    out.push_u16_le(20u16) // attrStart
+    out.push_u16_le(20u16) // attrSize
+    out.push_u16_le(attrs.len().to_u16())
+    out.push_u16_le(0u16) // idIndex
+    out.push_u16_le(0u16) // classIndex
+    out.push_u16_le(0u16) // styleIndex
+    let i: u64 = 0u64
+    while i < attrs.len() {
+        let a = attrs[i]
+        out.push_u32_le(0xFFFF_FFFFu32) // ns
+        out.push_u32_le(a.0) // name
+        out.push_u32_le(a.1) // rawValue
+        out.push_u16_le(8u16) // typedValue.size
+        out.push_byte(0u8) // res0
+        out.push_byte(a.2) // dataType
+        out.push_u32_le(a.3) // data
+        i += 1u64
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn build_end_elem(name_idx: u32) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(24u64)
+    out.push_u16_le(0x0103u16)
+    out.push_u16_le(16u16)
+    out.push_u32_le(24u32)
+    out.push_u32_le(1u32)
+    out.push_u32_le(0xFFFF_FFFFu32)
+    out.push_u32_le(0xFFFF_FFFFu32)
+    out.push_u32_le(name_idx)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn wrap_axml(chunks: Vec<Vec<u8>>) -> Vec<u8> {
+    let body_len: u64 = 0u64
+    let i: u64 = 0u64
+    while i < chunks.len() {
+        body_len += chunks[i].len()
+        i += 1u64
+    }
+    let total = 8u64 + body_len
+    let out = std.bytes.Bytes.with_capacity(total)
+    out.push_u16_le(0x0003u16)
+    out.push_u16_le(8u16)
+    out.push_u32_le(total.to_u32())
+    let j: u64 = 0u64
+    while j < chunks.len() {
+        out.push_bytes(chunks[j].view_of())
+        j += 1u64
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn make_sample_axml() -> Vec<u8> {
+    let strings: Vec<str> = [
+        "manifest", // 0
+        "package", // 1
+        "com.example.heavy", // 2
+        "versionCode", // 3
+        "versionName", // 4
+        "2.4.1", // 5
+        "uses-sdk", // 6
+        "minSdkVersion", // 7
+        "targetSdkVersion", // 8
+        "uses-permission", // 9
+        "name", // 10
+        "android.permission.WAKE_LOCK", // 11
+        "com.google.android.gms.permission.AD_ID", // 12
+        "application", // 13
+        "largeHeap", // 14
+        "hasCode", // 15
+        "service", // 16
+        "foregroundServiceType", // 17
+        "receiver", // 18
+        "action", // 19
+        "android.intent.action.BOOT_COMPLETED", // 20
+        "provider", // 21
+    ]
+    let pool = build_utf8_string_pool(strings.view_of())
+    let no: u32 = 0xFFFF_FFFFu32
+    let c_manifest = build_start_elem(0u32, [
+        (1u32, 2u32, 0x03u8, 2u32),
+        (3u32, no, 0x10u8, 42u32),
+        (4u32, 5u32, 0x03u8, 5u32),
+    ])
+    let c_sdk = build_start_elem(6u32, [
+        (7u32, no, 0x10u8, 28u32),
+        (8u32, no, 0x10u8, 36u32),
+    ])
+    let c_p1 = build_start_elem(9u32, [(10u32, 11u32, 0x03u8, 11u32)])
+    let c_p2 = build_start_elem(9u32, [(10u32, 12u32, 0x03u8, 12u32)])
+    let c_app = build_start_elem(13u32, [
+        (14u32, no, 0x12u8, 0xFFFF_FFFFu32),
+        (15u32, no, 0x12u8, 0u32),
+    ])
+    let c_svc = build_start_elem(16u32, [(17u32, no, 0x11u8, 1u32)])
+    let c_svc_end = build_end_elem(16u32)
+    let c_rcv = build_start_elem(18u32, [])
+    let c_act = build_start_elem(19u32, [(10u32, 20u32, 0x03u8, 20u32)])
+    let c_rcv_end = build_end_elem(18u32)
+    let c_prov = build_start_elem(21u32, [])
+    let c_app_end = build_end_elem(13u32)
+    let c_manifest_end = build_end_elem(0u32)
+
+    wrap_axml([
+        move pool,
+        move c_manifest,
+        move c_sdk,
+        move c_p1,
+        move c_p2,
+        move c_app,
+        move c_svc,
+        move c_svc_end,
+        move c_rcv,
+        move c_act,
+        move c_rcv_end,
+        move c_prov,
+        move c_app_end,
+        move c_manifest_end,
+    ])
+}
+
+priv fn make_sample_dex() -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(112u64)
+    out.push_str("dex\n039")
+    out.push_byte(0u8)
+    // checksum (4) + sha1 (20) = 24 bytes
+    let i: u64 = 0u64
+    while i < 24u64 {
+        out.push_byte(0u8)
+        i += 1u64
+    }
+    out.push_u32_le(4096u32) // file_size @ 32
+    out.push_u32_le(112u32) // header_size @ 36
+    out.push_u32_le(0x1234_5678u32) // endian_tag @ 40
+    out.push_u32_le(0u32) // link_size @ 44
+    out.push_u32_le(0u32) // link_off @ 48
+    out.push_u32_le(0u32) // map_off @ 52
+    out.push_u32_le(500u32) // string_ids_size @ 56
+    out.push_u32_le(0u32) // string_ids_off @ 60
+    out.push_u32_le(120u32) // type_ids_size @ 64
+    out.push_u32_le(0u32) // type_ids_off @ 68
+    out.push_u32_le(80u32) // proto_ids_size @ 72
+    out.push_u32_le(0u32) // proto_ids_off @ 76
+    out.push_u32_le(250u32) // field_ids_size @ 80
+    out.push_u32_le(0u32) // field_ids_off @ 84
+    out.push_u32_le(1400u32) // method_ids_size @ 88
+    out.push_u32_le(0u32) // method_ids_off @ 92
+    out.push_u32_le(65u32) // class_defs_size @ 96
+    out.push_u32_le(0u32) // class_defs_off @ 100
+    out.push_u32_le(0u32) // data_size @ 104
+    out.push_u32_le(0u32) // data_off @ 108
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "parse_manifest extracts package, sdk, permissions, boot receiver, and fgs" {
+    let raw = make_sample_axml()
+    let m = parse_manifest(raw.view_of())?
+    assert m.package_name == "com.example.heavy"
+    assert m.version_code == 42i64
+    assert m.version_name == "2.4.1"
+    assert m.min_sdk == 28u32
+    assert m.target_sdk == 36u32
+    assert m.large_heap
+    assert !m.has_code
+    assert m.permissions.len() == 2u64
+    assert m.service_count == 1u32
+    assert m.foreground_service_count == 1u32
+    assert m.receiver_count == 1u32
+    assert m.boot_receiver_count == 1u32
+    assert m.provider_count == 1u32
+}
+
+test "parse_dex_header validates magic and counts" {
+    let raw = make_sample_dex()
+    let hdr = parse_dex_header(raw.view_of())?
+    assert hdr.version == 39u32
+    assert hdr.file_size == 4096u32
+    assert hdr.method_ids_size == 1400u32
+    assert hdr.class_defs_size == 65u32
+}
+
+test "inspect_apk detects flutter runtime, trackers, manifest, and dex stats" {
+    let axml = make_sample_axml()
+    let dex = make_sample_dex()
+    let arch = zip.Archive.new()
+    let dummy_so: Vec<u8> = [0x7Fu8, 0x45u8, 0x4Cu8, 0x46u8]
+    let dummy_meta: Vec<u8> = [0x31u8]
+    try {
+        arch.put("AndroidManifest.xml", axml.view_of(), .Deflated)?
+        arch.put("classes.dex", dex.view_of(), .Deflated)?
+        arch.put("lib/arm64-v8a/libflutter.so", dummy_so.view_of(), .Stored)?
+        arch.put("lib/arm64-v8a/libsentry.so", dummy_so.view_of(), .Deflated)?
+        arch.put("META-INF/com.google.firebase_firebase-analytics.version", dummy_meta.view_of(), .Deflated)?
+    } catch {
+        _ => assert false
+    }
+    let apk_bytes = zip.Archive.to_bytes(arch)
+    let opts = Options { parse_dex_headers: true }
+    let r = inspect_apk_with(apk_bytes.view_of(), opts)?
+    assert r.has_manifest
+    assert r.manifest.package_name == "com.example.heavy"
+    assert r.runtime == .Flutter
+    assert r.has_arm64
+    assert r.dex_count == 1u32
+    assert r.dex_methods_total == 1400u64
+    assert r.dex_classes_total == 65u64
+    assert r.stored_so_count == 1u32
+    assert r.compressed_so_count == 1u32
+    assert r.trackers.len() == 3u64
+}
+
+test "malformed axml and dex fail cleanly without trapping" {
+    let empty: Vec<u8> = []
+    assert (try parse_manifest(empty.view_of())).is_err()
+    let garbage: Vec<u8> = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8]
+    assert (try parse_manifest(garbage.view_of())).is_err()
+    assert (try parse_dex_header(garbage.view_of())).is_err()
+    assert (try inspect_apk(garbage.view_of())).is_err()
+}
+
+test "parse_manifest decodes real aapt2 Android-36 UTF-16 binary manifest" {
+    // Compiled with Android SDK build-tools 36.1.0 `aapt2 link` against android-36.jar.
+    let b64 = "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/////yMAAAAUABQAAQAAAAAAAAAbAAAAAQAAABcAAAAIAAADFwAAAAMBEAAYAAAABwAAAP//////////IwAAAAIBEAA4AAAACAAAAP//////////IwAAABQAFAABAAAAAAAAABsAAAABAAAAFgAAAAgAAAMWAAAAAwEQABgAAAAIAAAA//////////8jAAAAAgEQADgAAAAJAAAA//////////8jAAAAFAAUAAEAAAAAAAAAGwAAAAEAAAAZAAAACAAAAxkAAAADARAAGAAAAAkAAAD//////////yMAAAACARAAYAAAAAoAAAD//////////xgAAAAUABQAAwAAAAAAAAAbAAAAAAAAABAAAAAIAAADEAAAABsAAAACAAAA/////wgAABIAAAAAGwAAAAgAAAD/////CAAAEv////8CARAATAAAAAsAAAD//////////xIAAAAUABQAAgAAAAAAAAAbAAAAAQAAABQAAAAIAAADFAAAABsAAAADAAAA/////wgAABL/////AwEQABgAAAALAAAA//////////8SAAAAAgEQAEwAAAAMAAAA//////////8iAAAAFAAUAAIAAAAAAAAAGwAAAAEAAAAMAAAACAAAAwwAAAAbAAAACwAAAP////8IAAARAQAAAAMBEAAYAAAADAAAAP//////////IgAAAAIBEABMAAAADQAAAP//////////IQAAABQAFAACAAAAAAAAABsAAAABAAAADQAAAAgAAAMNAAAAGwAAAAMAAAD/////CAAAEgAAAAACARAAJAAAAA4AAAD//////////xwAAAAUABQAAAAAAAAAAAACARAAOAAAAA8AAAD//////////xEAAAAUABQAAQAAAAAAAAAbAAAAAQAAABUAAAAIAAADFQAAAAMBEAAYAAAADwAAAP//////////EQAAAAMBEAAYAAAADgAAAP//////////HAAAAAMBEAAYAAAADQAAAP//////////IQAAAAMBEAAYAAAACgAAAP//////////GAAAAAMBEAAYAAAAAgAAAP//////////HQAAAAEBEAAYAAAAAgAAAP////8TAAAAGwAAAA=="
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(b64).view_of(), .Standard)?
+    let m = parse_manifest(raw.view_of())?
+    assert m.package_name == "com.probe.sample"
+    assert m.version_code == 77i64
+    assert m.version_name == "3.1.4"
+    assert m.min_sdk == 29u32
+    assert m.target_sdk == 36u32
+    assert m.large_heap
+    assert !m.has_code
+    assert m.permissions.len() == 3u64
+    assert m.activity_count == 1u32
+    assert m.service_count == 1u32
+    assert m.foreground_service_count == 1u32
+    assert m.receiver_count == 1u32
+    assert m.boot_receiver_count == 1u32
+}

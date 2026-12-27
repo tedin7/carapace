@@ -1,0 +1,178 @@
+/// Pure-Blood Android APK, Binary XML (AXML), and DEX static inspector (`caps: []`).
+///
+/// Parses Android binary `AndroidManifest.xml` chunks (UTF-8 and UTF-16 string pools),
+/// DEX headers (`dex\n035`..`041`), and APK ZIP containers via `pkg/zip` with bounded
+/// allocations and zero FFI.
+namespace carapace
+
+/// Failure modes for APK, AXML, and DEX parsing.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// Input ended before a required header, string, or chunk completed.
+    Truncated
+    /// Magic header or chunk type did not match the expected Android format.
+    BadMagic
+    /// A chunk header size or offset pointed outside the input buffer or went backwards.
+    BadChunk
+    /// A string pool offset, length, or UTF-8/UTF-16 sequence was malformed.
+    BadStringPool
+    /// The input exceeded a caller-configured safety bound in [[Options]].
+    LimitExceeded
+    /// The underlying ZIP container could not be read or inflated.
+    BadZip
+}
+
+/// Bounds applied when inspecting untrusted APK and AXML inputs.
+@derive(Copy, Eq, Show)
+pub struct Options {
+    /// Maximum APK byte length accepted by [[inspect_apk_with]].
+    pub max_apk_bytes: u64 = 268_435_456u64
+    /// Maximum ZIP central-directory entries scanned.
+    pub max_entries: u32 = 32_768u32
+    /// Maximum uncompressed `AndroidManifest.xml` size in bytes.
+    pub max_manifest_bytes: u32 = 4_194_304u32
+    /// Maximum AXML string pool entries decoded.
+    pub max_strings: u32 = 65_536u32
+    /// Maximum AXML chunks walked.
+    pub max_chunks: u32 = 65_536u32
+    /// Maximum attributes per AXML element.
+    pub max_attributes: u32 = 256u32
+    /// Whether to inflate `.dex` entries to read their 112-byte DEX headers.
+    /// Defaults to `false` so inspecting large APKs stays fast and low-memory.
+    pub parse_dex_headers: bool = false
+    /// Maximum single `.dex` uncompressed size inflated when `parse_dex_headers` is `true`.
+    pub max_dex_bytes: u32 = 16_777_216u32
+    /// Maximum number of `.dex` files inspected when `parse_dex_headers` is `true`.
+    pub max_dex_files: u32 = 8u32
+}
+
+pub fn Options.default() -> Options {
+    Options {}
+}
+
+/// Primary app runtime framework fingerprinted from APK contents.
+@derive(Copy, Eq, Show)
+pub enum RuntimeKind {
+    /// Standard Android ART (Kotlin/Java) or pure native C/C++/Rust/Blood binary.
+    Native
+    /// Flutter engine (`libflutter.so` / `libapp.so`).
+    Flutter
+    /// React Native / Hermes JS runtime (`libhermes.so` / `libreactnative*.so` / `index.android.bundle`).
+    ReactNative
+    /// Cordova / Capacitor / Ionic WebView hybrid bundle.
+    HybridWebView
+    /// Unity engine (`libunity.so` / `libil2cpp.so`).
+    Unity
+    /// Unreal Engine (`libUnreal.so` / `libUE4.so`).
+    Unreal
+    /// Xamarin / .NET MAUI (`libmonodroid.so` / `libmonosgen-2.0.so`).
+    XamarinMaui
+    /// Bundled Chromium / Gecko engine (`libchrome*.so` / `libxul.so`).
+    EmbeddedBrowser
+}
+
+/// Known analytics, advertising, attribution, or telemetry SDK family detected in an APK.
+@derive(Copy, Eq, Show)
+pub enum TrackerKind {
+    GoogleAds
+    FirebaseAnalytics
+    FirebaseCrashlytics
+    MetaSdk
+    AppsFlyer
+    Adjust
+    OneSignal
+    Sentry
+    AppLovin
+    IronSource
+    UnityAds
+    ByteDancePangle
+    Mixpanel
+    Amplitude
+    Branch
+}
+
+/// Parsed fields from an Android binary `AndroidManifest.xml` (AXML).
+pub struct Manifest {
+    pub package_name: str = ""
+    pub version_code: i64 = 0i64
+    pub version_name: str = ""
+    pub min_sdk: u32 = 0u32
+    pub target_sdk: u32 = 0u32
+    pub debuggable: bool = false
+    pub large_heap: bool = false
+    pub allow_backup: bool = true
+    pub has_code: bool = true
+    pub permissions: Vec<str> = []
+    pub activity_count: u32 = 0u32
+    pub service_count: u32 = 0u32
+    pub receiver_count: u32 = 0u32
+    pub provider_count: u32 = 0u32
+    pub boot_receiver_count: u32 = 0u32
+    pub foreground_service_count: u32 = 0u32
+}
+
+pub fn Manifest.empty() -> Manifest {
+    Manifest {}
+}
+
+/// Parsed 112-byte header of one Android `.dex` file.
+@derive(Copy, Eq, Show)
+pub struct DexHeader {
+    /// Numeric DEX format version (e.g., 35, 37, 38, 39, 40, 41).
+    pub version: u32
+    pub file_size: u32
+    pub string_ids_size: u32
+    pub type_ids_size: u32
+    pub proto_ids_size: u32
+    pub field_ids_size: u32
+    pub method_ids_size: u32
+    pub class_defs_size: u32
+}
+
+/// Static structural, manifest, runtime, and tracker summary for an Android APK.
+pub struct ApkReport {
+    pub has_manifest: bool = false
+    pub manifest: Manifest = Manifest.empty()
+    pub total_apk_bytes: u64 = 0u64
+    pub entry_count: u64 = 0u64
+    pub dex_count: u32 = 0u32
+    pub dex_bytes: u64 = 0u64
+    pub dex_methods_total: u64 = 0u64
+    pub dex_classes_total: u64 = 0u64
+    pub native_lib_count: u32 = 0u32
+    pub native_lib_bytes: u64 = 0u64
+    pub has_arm64: bool = false
+    pub has_arm32: bool = false
+    pub has_x86_64: bool = false
+    pub stored_so_count: u32 = 0u32
+    pub compressed_so_count: u32 = 0u32
+    pub assets_bytes: u64 = 0u64
+    pub res_bytes: u64 = 0u64
+    pub runtime: RuntimeKind = .Native
+    pub trackers: Vec<TrackerKind> = []
+}
+
+/// Parse an Android binary XML (`AndroidManifest.xml`) payload with default options.
+pub fn parse_manifest(data: [u8]) -> Manifest fails { Error } {
+    parse_manifest_with(data, Options.default())?
+}
+
+/// Parse an Android binary XML (`AndroidManifest.xml`) payload with explicit bounds.
+pub fn parse_manifest_with(data: [u8], opts: Options) -> Manifest fails { Error } {
+    parse_axml(data, opts)?
+}
+
+/// Parse a 112-byte Android DEX header.
+pub fn parse_dex_header(data: [u8]) -> DexHeader fails { Error } {
+    decode_dex_header(data)?
+}
+
+/// Inspect an Android APK container from raw bytes using default bounds.
+pub fn inspect_apk(data: [u8]) -> ApkReport fails { Error } {
+    inspect_apk_with(data, Options.default())?
+}
+
+/// Inspect an Android APK container from raw bytes using caller-supplied bounds.
+pub fn inspect_apk_with(data: [u8], opts: Options) -> ApkReport fails { Error } {
+    analyze_apk(data, opts)?
+}
