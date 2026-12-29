@@ -1,5 +1,7 @@
 # carapace
 
+[![BloodPkg](https://bloodpkg.org/badge/tedin7/carapace.svg)](https://bloodpkg.org/pkg/tedin7/carapace/)
+
 Pure-Blood Android APK, Binary XML (AXML), and DEX header inspector (`caps: []`, zero FFI, zero `unsafe`).
 
 Independent project, not part of Blood.
