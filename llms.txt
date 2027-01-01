@@ -1,0 +1,37 @@
+# carapace
+
+> Pure-Blood Android APK, Binary XML (AXML), and DEX header static inspector.
+
+## Install
+
+- `blood pkg add github:tedin7/carapace@v0.1.0 --name carapace`
+- Repository: https://github.com/tedin7/carapace
+- Package name: `carapace`
+- Capabilities: caps: [] (pure computation; depends only on Blood's official zip package; no grants, no FFI, no unsafe)
+- Toolchain verified: Blood 0.0.28
+
+## What It Does
+
+- Decodes binary `AndroidManifest.xml` from `aapt`/`aapt2`/`bundletool` extracting package, version, SDK levels, flags, permissions, components, foreground service types, and boot/update receivers.
+- Parses DEX `035`..`045` headers with endian validation.
+- Summarizes APK footprints, ABI coverage (`arm64-v8a`, `armeabi-v7a`, `x86_64`), compressed vs uncompressed `.so`, 8 runtime frameworks, and common analytics/ad/telemetry SDK families.
+
+## Key API
+
+- `carapace.inspect_apk(apk_bytes)` — full bounded APK inspection report (manifest, footprints, ABIs, runtime, trackers).
+- `carapace.parse_manifest(axml_bytes)` — standalone binary `AndroidManifest.xml` decoder.
+- `carapace.parse_dex_header(dex_bytes)` — standalone 112-byte DEX header validator and summary.
+- `Options` — configurable bounds (`max_apk_bytes`, `max_entries`, `max_manifest_bytes`, `max_strings`, `max_chunks`, `max_attributes`, `max_dex_bytes`, `max_dex_files`).
+
+## Verification
+
+- `blood check --all-errors`, `blood lint`, `BLOOD_NO_VERDICT_CACHE=1 blood test`
+
+## Docs & Onboarding
+
+- [README](README.md): Overview, examples, and limits
+- [JOIN.md](JOIN.md): One-line coding-agent prompt and contributor quickstart
+- [docs/ROADMAP.md](docs/ROADMAP.md): Current capabilities and planned expansion
+- [CONTRIBUTING.md](CONTRIBUTING.md): Project layout, local checks, and PR checklist
+- [Issues](https://github.com/tedin7/carapace/issues): Scoped `good first issue` and `help wanted` tasks
+- [Discussions](https://github.com/tedin7/carapace/discussions): Design ideas and questions

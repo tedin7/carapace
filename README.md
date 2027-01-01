@@ -2,6 +2,8 @@
 
 [![BloodPkg](https://bloodpkg.org/badge/tedin7/carapace.svg)](https://bloodpkg.org/pkg/tedin7/carapace/)
 
+[![CI](https://github.com/tedin7/carapace/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/carapace/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+
 Pure-Blood Android APK, Binary XML (AXML), and DEX header inspector (`caps: []`, zero FFI, zero `unsafe`).
 
 Independent project, not part of Blood.
