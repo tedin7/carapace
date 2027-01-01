@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>carapace — Pure-Blood Android APK, AXML &amp; DEX Inspector</title>
+<meta name="description" content="Zero-capability pure-Blood Android APK, binary AndroidManifest.xml (AXML 0x0003), and DEX header (035..045) static inspector with ABI, runtime, and tracker fingerprinting.">
+<meta property="og:title" content="carapace — Android APK, AXML & DEX X-Ray in Blood">
+<meta property="og:description" content="Static inspection of APK containers, binary manifests, and DEX headers with caps: [], zero FFI, zero unsafe.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tedin7.github.io/carapace/">
+<meta property="og:image" content="https://tedin7.github.io/carapace/site/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="carapace — Android Binary X-Ray in Pure Blood">
+<meta name="twitter:description" content="Bounded APK, AXML 0x0003, and DEX 035..045 header inspector with caps: [].">
+<meta name="twitter:image" content="https://tedin7.github.io/carapace/site/share.png">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111613' stroke='%2384cc16' stroke-width='2'/%3E%3Cpath d='M10 14a6 6 0 0 1 12 0v6a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z' fill='none' stroke='%2384cc16' stroke-width='2'/%3E%3Cline x1='12' y1='8' x2='10' y2='5' stroke='%23f59e0b' stroke-width='2'/%3E%3Cline x1='20' y1='8' x2='22' y2='5' stroke='%23f59e0b' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #111613;
+    --surface: #171f1a;
+    --panel: #1c2620;
+    --line: #2b3b30;
+    --ink: #e4ebe6;
+    --muted: #94a699;
+    --lime: #84cc16;
+    --lime-soft: #26390f;
+    --amber: #f59e0b;
+    --amber-soft: #451a03;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15.5px; line-height: 1.55; }
+  body {
+    background-image: linear-gradient(to right, rgba(132,204,22,0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(132,204,22,0.04) 1px, transparent 1px);
+    background-size: 36px 36px;
+  }
+  .shell { max-width: 1140px; margin: 0 auto; padding: 0 20px 64px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0; border-bottom: 2px solid var(--lime); }
+  .brand { font-family: var(--mono); font-size: 1.25rem; font-weight: 800; color: var(--lime); text-decoration: none; }
+  .brand span { color: var(--amber); font-weight: 600; }
+  nav { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.9rem; }
+  nav a { color: var(--muted); text-decoration: none; font-weight: 600; }
+  nav a:hover { color: var(--lime); }
+
+  .hero { padding: 38px 0 30px; display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 28px; align-items: center; }
+  .kicker { font-family: var(--mono); font-size: 0.78rem; color: var(--amber); letter-spacing: 0.08em; text-transform: uppercase; margin: 0 0 10px; }
+  h1 { font-size: clamp(2.5rem, 6vw, 4rem); margin: 0 0 12px; line-height: 1.02; color: #f0fdf4; letter-spacing: -0.03em; }
+  .lead { color: var(--muted); margin: 0 0 16px; max-width: 52ch; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .b { font-family: var(--mono); font-size: 0.76rem; padding: 4px 10px; border-radius: 4px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); }
+  .b.l { background: var(--lime-soft); border-color: var(--lime); color: #bef264; }
+  .b.a { background: var(--amber-soft); border-color: var(--amber); color: #fde68a; }
+  .cmd {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+    padding: 9px 12px; margin-bottom: 8px; font-family: var(--mono); font-size: 0.8rem; overflow-x: auto;
+  }
+  .cmd code { white-space: nowrap; color: #f0fdf4; }
+  .btn {
+    background: var(--lime); color: #111a06; border: none; border-radius: 4px;
+    padding: 6px 12px; font-family: var(--mono); font-size: 0.76rem; font-weight: 800; cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { background: #a3e635; }
+  .btn.alt { background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
+  .btn.alt:hover { border-color: var(--amber); color: var(--amber); }
+
+  .xray-vid { background: var(--surface); border: 1.5px solid var(--lime); border-radius: 10px; overflow: hidden; }
+  .xray-vid video { display: block; width: 100%; height: auto; }
+  .vid-bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--line); font-family: var(--mono); font-size: 0.76rem; color: var(--muted); }
+
+  section { padding: 34px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 1.6rem; margin: 0 0 8px; color: #f0fdf4; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
+
+  .xray-app { display: grid; grid-template-columns: 230px 1fr; gap: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .rail { display: flex; flex-direction: column; gap: 8px; }
+  .rail-btn {
+    text-align: left; font-family: var(--mono); font-size: 0.82rem; font-weight: 700;
+    padding: 10px 12px; border-radius: 6px; background: var(--bg); color: var(--muted);
+    border: 1px solid var(--line); cursor: pointer;
+  }
+  .rail-btn.active { background: var(--lime-soft); color: #bef264; border-color: var(--lime); }
+  .xray-pane { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 16px; font-family: var(--mono); font-size: 0.84rem; font-variant-numeric: tabular-nums; }
+  .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .kv { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+  .kv span { display: block; font-size: 0.72rem; color: var(--muted); }
+  .kv strong { font-size: 1rem; color: #f0fdf4; }
+  .perm-tag { display: inline-block; margin: 3px 5px 3px 0; padding: 3px 8px; border-radius: 4px; background: var(--amber-soft); border: 1px solid var(--amber); color: #fde68a; font-size: 0.76rem; }
+  .perm-tag.ok { background: var(--lime-soft); border-color: var(--lime); color: #bef264; }
+  .stack-bar { display: flex; height: 22px; border-radius: 5px; overflow: hidden; border: 1px solid var(--line); margin: 10px 0 8px; }
+  .seg-dex { background: var(--lime); }
+  .seg-so { background: var(--amber); }
+  .seg-res { background: #64748b; }
+  .seg-ast { background: #38bdf8; }
+  .dex-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .dex-cell { background: var(--surface); border: 1px solid var(--line); border-top: 2px solid var(--lime); border-radius: 5px; padding: 8px 10px; }
+  .dex-cell small { color: var(--amber); display: block; font-size: 0.72rem; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { font-family: var(--mono); font-size: 0.78rem; color: var(--lime); text-transform: uppercase; background: var(--panel); }
+  td code { font-family: var(--mono); font-size: 0.82rem; color: #bef264; background: var(--bg); padding: 2px 5px; border-radius: 3px; }
+
+  .issue-row {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--amber);
+    border-radius: 6px; padding: 12px 14px; margin-bottom: 10px;
+  }
+  .issue-row a { color: #f0fdf4; text-decoration: none; font-weight: 600; }
+  .issue-row a:hover { color: var(--lime); }
+  .inum { font-family: var(--mono); font-size: 0.82rem; color: var(--amber); margin-right: 8px; }
+
+  footer { border-top: 1px solid var(--line); padding-top: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 0.86rem; }
+  footer a { color: var(--lime); text-decoration: none; }
+
+  @media (max-width: 820px) {
+    .hero, .xray-app { grid-template-columns: 1fr; }
+    .rail { flex-direction: row; flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <a class="brand" href="#">carapace<span>::xray</span></a>
+    <nav>
+      <a href="#xray">APK X-Ray</a>
+      <a href="#api">API</a>
+      <a href="#issues">Send your agent</a>
+      <a href="https://github.com/tedin7/carapace">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <p class="kicker">AXML 0x0003 · DEX 035..045 · pkg/zip</p>
+      <h1>carapace</h1>
+      <p class="lead">Static X-Ray for Android APKs in pure Blood. Decode binary <code>AndroidManifest.xml</code>, validate 112-byte DEX headers, measure ABI &amp; byte footprints, and fingerprint 8 runtimes plus tracker SDK families — zero FFI, zero <code>unsafe</code>.</p>
+      <div class="badges">
+        <span class="b l">v0.1.0</span>
+        <span class="b l">caps: []</span>
+        <span class="b a">DEX 035..045</span>
+        <span class="b">MIT</span>
+      </div>
+      <div class="cmd">
+        <code id="install-cmd">blood pkg add github:tedin7/carapace@v0.1.0 --name carapace</code>
+        <button class="btn" data-copy="install-cmd">Copy</button>
+      </div>
+      <div class="cmd">
+        <code id="skill-cmd">npx skills add tedin7/carapace</code>
+        <button class="btn alt" data-copy="skill-cmd">Copy</button>
+      </div>
+    </div>
+    <div class="xray-vid">
+      <video id="demo-video" autoplay loop muted playsinline preload="metadata" poster="site/share.png">
+        <source src="site/demo.mp4" type="video/mp4">
+      </video>
+      <div class="vid-bar">
+        <span>release.apk → AXML + DEX header → static report</span>
+        <button class="btn alt" id="video-toggle" type="button">Pause</button>
+      </div>
+    </div>
+  </div>
+
+  <section id="xray">
+    <h2>Interactive APK / AXML / DEX X-Ray Preview</h2>
+    <p class="sub">Inspect illustrative outputs produced by <code>carapace.inspect_apk</code>, <code>parse_manifest</code>, and <code>parse_dex_header</code> across three representative app archetypes.</p>
+    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+      <button class="btn" type="button" data-sample="native">Native Kotlin APK</button>
+      <button class="btn alt" type="button" data-sample="flutter">Flutter Release APK</button>
+      <button class="btn alt" type="button" data-sample="unity">Unity Game APK</button>
+    </div>
+    <div class="xray-app">
+      <div class="rail">
+        <button class="rail-btn active" type="button" data-view="manifest">1. AndroidManifest.xml</button>
+        <button class="rail-btn" type="button" data-view="dex">2. classes.dex (112B)</button>
+        <button class="rail-btn" type="button" data-view="footprint">3. Footprint &amp; Runtime</button>
+      </div>
+      <div class="xray-pane" id="xray-pane"></div>
+    </div>
+  </section>
+
+  <section id="api">
+    <h2>You need | You write</h2>
+    <p class="sub">Pure computation over <code>pkg/zip</code> with configurable safety bounds in <code>carapace.Options</code>.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>You need</th><th>You write</th></tr></thead>
+        <tbody>
+          <tr><td>Inspect full APK report</td><td><code>let report = carapace.inspect_apk(apk_bytes)?</code></td></tr>
+          <tr><td>Parse binary <code>AndroidManifest.xml</code></td><td><code>let m = carapace.parse_manifest(axml_bytes)?</code></td></tr>
+          <tr><td>Validate 112-byte DEX header</td><td><code>let d = carapace.parse_dex_header(dex_bytes)?</code></td></tr>
+          <tr><td>Include DEX header parsing</td><td><code>carapace.inspect_apk_with(apk, carapace.Options { parse_dex_headers: true })?</code></td></tr>
+          <tr><td>Read detected runtime</td><td><code>report.runtime</code> <em>(Native, Flutter, ReactNative, Unity, ...)</em></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="issues">
+    <h2>Send your agent</h2>
+    <p class="sub">Open issues in <code>tedin7/carapace</code> — copy a ready prompt for your coding agent.</p>
+    <div id="issues-list"></div>
+  </section>
+
+  <footer>
+    <span>carapace · MIT License · Independent project, not part of Blood.</span>
+    <span><a href="https://github.com/tedin7/carapace">GitHub</a> · <a href="docs/ROADMAP.md">Roadmap</a> · <a href="SECURITY.md">Security</a> · <a href="llms.txt">llms.txt</a></span>
+  </footer>
+</div>
+
+<script>
+(function(){
+  const vid = document.getElementById("demo-video");
+  const vbtn = document.getElementById("video-toggle");
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    vid.pause(); vid.removeAttribute("autoplay"); vbtn.textContent = "Play";
+  }
+  vbtn.addEventListener("click", () => {
+    if (vid.paused) { vid.play(); vbtn.textContent = "Pause"; }
+    else { vid.pause(); vbtn.textContent = "Play"; }
+  });
+  function copyText(txt, btn) {
+    navigator.clipboard.writeText(txt).then(() => {
+      const old = btn.textContent; btn.textContent = "Copied";
+      setTimeout(() => btn.textContent = old, 1200);
+    });
+  }
+  document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => copyText(document.getElementById(b.dataset.copy).textContent, b)));
+
+  const samples = {
+    native: {
+      pkg: "com.example.reader", ver: "2.4.1 (241)", minSdk: 24, targetSdk: 35, debug: false,
+      comps: "4 act · 2 svc · 1 rcv · 1 prv", runtime: "Native", abis: ["arm64-v8a", "armeabi-v7a"],
+      perms: ["INTERNET", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED"],
+      trackers: ["FirebaseAnalytics", "Sentry"],
+      dexVer: "039", dexSize: "7.1 MB", strings: "42,108", types: "6,412", methods: "31,490", classes: "4,812",
+      split: { dex: 52, so: 22, res: 18, ast: 8 }
+    },
+    flutter: {
+      pkg: "dev.example.notes", ver: "1.8.0 (180)", minSdk: 23, targetSdk: 35, debug: false,
+      comps: "2 act · 1 svc · 1 rcv · 0 prv", runtime: "Flutter", abis: ["arm64-v8a"],
+      perms: ["INTERNET", "WAKE_LOCK"],
+      trackers: ["FirebaseCrashlytics"],
+      dexVer: "038", dexSize: "2.3 MB", strings: "14,904", types: "2,188", methods: "11,205", classes: "1,740",
+      split: { dex: 12, so: 64, res: 9, ast: 15 }
+    },
+    unity: {
+      pkg: "games.example.orbit", ver: "0.9.4 (94)", minSdk: 26, targetSdk: 34, debug: false,
+      comps: "1 act · 0 svc · 0 rcv · 1 prv", runtime: "Unity", abis: ["arm64-v8a", "x86_64"],
+      perms: ["INTERNET", "ACCESS_NETWORK_STATE", "VIBRATE"],
+      trackers: ["UnityAds", "Adjust", "GoogleAds"],
+      dexVer: "037", dexSize: "4.8 MB", strings: "28,330", types: "4,091", methods: "19,880", classes: "2,905",
+      split: { dex: 10, so: 44, res: 8, ast: 38 }
+    }
+  };
+  let curSample = "native", curView = "manifest";
+
+  function renderXray() {
+    const s = samples[curSample];
+    const pane = document.getElementById("xray-pane");
+    if (curView === "manifest") {
+      pane.innerHTML = `
+        <div class="kv-grid">
+          <div class="kv"><span>package_name</span><strong>${s.pkg}</strong></div>
+          <div class="kv"><span>version</span><strong>${s.ver}</strong></div>
+          <div class="kv"><span>minSdk / targetSdk</span><strong>${s.minSdk} / ${s.targetSdk}</strong></div>
+          <div class="kv"><span>components</span><strong>${s.comps}</strong></div>
+        </div>
+        <div style="margin-bottom:8px; color:var(--muted);">uses-permission (deduplicated):</div>
+        <div>${s.perms.map(p => `<span class="perm-tag ${p === "INTERNET" ? "ok" : ""}">${p}</span>`).join("")}</div>
+      `;
+    } else if (curView === "dex") {
+      pane.innerHTML = `
+        <div style="color:var(--lime); margin-bottom:10px;">magic: "dex\\n${s.dexVer}\\0"  ·  endian_tag: 0x12345678 (LE)  ·  header_size: 112 B</div>
+        <div class="dex-map">
+          <div class="dex-cell"><small>@0x20 file_size</small><strong>${s.dexSize}</strong></div>
+          <div class="dex-cell"><small>@0x38 string_ids_size</small><strong>${s.strings}</strong></div>
+          <div class="dex-cell"><small>@0x40 type_ids_size</small><strong>${s.types}</strong></div>
+          <div class="dex-cell"><small>@0x58 method_ids_size</small><strong>${s.methods}</strong></div>
+          <div class="dex-cell"><small>@0x60 class_defs_size</small><strong>${s.classes}</strong></div>
+          <div class="dex-cell"><small>bounds check</small><strong style="color:var(--lime);">≤ 16 MiB ✓</strong></div>
+        </div>
+      `;
+    } else {
+      pane.innerHTML = `
+        <div class="kv-grid">
+          <div class="kv"><span>runtime fingerprint</span><strong style="color:var(--lime);">${s.runtime}</strong></div>
+          <div class="kv"><span>ABIs present</span><strong>${s.abis.join(", ")}</strong></div>
+          <div class="kv"><span>trackers detected</span><strong>${s.trackers.length}</strong></div>
+        </div>
+        <div style="color:var(--muted);">APK byte footprint (DEX / native .so / res / assets):</div>
+        <div class="stack-bar">
+          <div class="seg-dex" style="width:${s.split.dex}%"></div>
+          <div class="seg-so" style="width:${s.split.so}%"></div>
+          <div class="seg-res" style="width:${s.split.res}%"></div>
+          <div class="seg-ast" style="width:${s.split.ast}%"></div>
+        </div>
+        <div style="margin-bottom:12px;">DEX ${s.split.dex}% · .so ${s.split.so}% · res ${s.split.res}% · assets ${s.split.ast}%</div>
+        <div style="color:var(--muted); margin-bottom:6px;">TrackerKind families:</div>
+        <div>${s.trackers.map(t => `<span class="perm-tag">${t}</span>`).join("")}</div>
+      `;
+    }
+  }
+  document.querySelectorAll("[data-sample]").forEach(b => b.addEventListener("click", () => {
+    curSample = b.dataset.sample;
+    document.querySelectorAll("[data-sample]").forEach(x => {
+      x.classList.toggle("alt", x !== b);
+    });
+    renderXray();
+  }));
+  document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => {
+    curView = b.dataset.view;
+    document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("active", x === b));
+    renderXray();
+  }));
+  renderXray();
+
+  const fallback = [
+    { number: 4, title: "Add 16 KiB page-alignment check for stored arm64-v8a native libraries", html_url: "https://github.com/tedin7/carapace/issues/4" },
+    { number: 3, title: "Add structural detection for APK Signing Block v1/v2/v3 presence", html_url: "https://github.com/tedin7/carapace/issues/3" },
+    { number: 2, title: "Add deterministic JSON report serializer for APK inspection reports", html_url: "https://github.com/tedin7/carapace/issues/2" }
+  ];
+  function drawIssues(items) {
+    const root = document.getElementById("issues-list");
+    root.innerHTML = "";
+    items.filter(i => !i.pull_request).forEach(it => {
+      const row = document.createElement("div"); row.className = "issue-row";
+      const prompt = `Clone https://github.com/tedin7/carapace, read AGENTS.md and JOIN.md, implement issue #${it.number} ("${it.title}") keeping caps: [] and zero unsafe with synthetic fixtures, run blood check --all-errors, blood lint, and BLOOD_NO_VERDICT_CACHE=1 blood test, then open a PR.`;
+      const left = document.createElement("div");
+      left.innerHTML = `<span class="inum">#${it.number}</span>`;
+      const a = document.createElement("a"); a.href = it.html_url; a.target = "_blank"; a.rel = "noopener"; a.textContent = it.title;
+      left.append(a);
+      const btn = document.createElement("button"); btn.className = "btn"; btn.type = "button"; btn.textContent = "Copy agent prompt";
+      btn.addEventListener("click", () => copyText(prompt, btn));
+      row.append(left, btn); root.append(row);
+    });
+  }
+  drawIssues(fallback);
+  fetch("https://api.github.com/repos/tedin7/carapace/issues?state=open&per_page=10")
+    .then(r => r.ok ? r.json() : null)
+    .then(data => { if (Array.isArray(data) && data.length) drawIssues(data); })
+    .catch(() => {});
+})();
+</script>
+</body>
+</html>
